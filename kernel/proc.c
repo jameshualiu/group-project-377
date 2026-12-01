@@ -6,6 +6,8 @@
 #include "proc.h"
 #include "defs.h"
 
+#define DEFAUT_WEIGHT 1024
+
 struct cpu cpus[NCPU];
 
 struct proc proc[NPROC];
@@ -14,6 +16,8 @@ struct proc *initproc;
 
 int nextpid = 1;
 struct spinlock pid_lock;
+
+uint64 min_vruntime = 0;
 
 extern void forkret(void);
 static void freeproc(struct proc *p);
@@ -125,9 +129,10 @@ found:
   p->pid = allocpid();
   p->state = USED;
   memset(&p->stats, 0, sizeof(p->stats));
-  p->stats.weight = 1;
   p->stats.pid = p->pid;
+  p->stats.weight = DEFAUT_WEIGHT;
   p->stats.first_run = -1;
+  p->stats.vruntime = min_vruntime;
 
   // Allocate a trapframe page.
   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
