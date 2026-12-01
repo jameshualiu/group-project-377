@@ -13,6 +13,7 @@ struct pstat {
   uint64 max_wait;
   uint64 cur_wait;
   uint64 weight;
+  uint64 exec_start;
   uint64 vruntime;
 };
 
