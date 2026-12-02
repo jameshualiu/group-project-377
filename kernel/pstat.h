@@ -17,6 +17,7 @@ struct pstat {
   uint64 weight;
   uint64 exec_start;
   uint64 vruntime;
+  uint64 tickets;
 };
 
 #endif

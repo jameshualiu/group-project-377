@@ -88,6 +88,20 @@ sys_setweight(void)
 }
 
 uint64
+sys_settickets(void)
+{
+  int t;
+  struct proc *p = myproc();
+  argint(0, &t);
+  if(t < 1 || t > MAX_TICKETS)
+    return -1;
+  acquire(&p->lock);
+  p->stats.tickets = t;
+  release(&p->lock);
+  return 0;
+}
+
+uint64
 sys_pause(void)
 {
   int n;
