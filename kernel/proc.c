@@ -7,6 +7,8 @@
 #include "defs.h"
 
 #define DEFAUT_WEIGHT 1024
+#define NICE_0_WEIGHT 1024
+#define VRUNTIME_SCALE 1000000
 
 struct cpu cpus[NCPU];
 
@@ -132,6 +134,7 @@ found:
   p->stats.pid = p->pid;
   p->stats.weight = DEFAUT_WEIGHT;
   p->stats.first_run = -1;
+  p->stats.exec_start = -1;
   p->stats.vruntime = min_vruntime;
 
   // Allocate a trapframe page.
@@ -435,8 +438,20 @@ kwait(uint64 addr, uint64 staddr)
   }
 }
 
+void
+update_vruntime(struct proc *p) {
+  if (p->stats.exec_start == -1) {
+    return;
+  }
+
+  p->stats.vruntime += 
+    (ticks - p->stats.exec_start) * NICE_0_WEIGHT * VRUNTIME_SCALE 
+    / p->stats.weight;
+}
+
 static void stats_on_sched(struct proc *p) {
   p->stats.sched_count++;
+  p->stats.exec_start = ticks;
   if(p->stats.first_run == -1) {
     p->stats.first_run = ticks;
   }
@@ -484,31 +499,40 @@ scheduler(void)
     intr_on();
     intr_off();
 
-    int found = 0;
+    struct proc *chosen = 0;
+    uint64 min_vruntime_found = ~0ULL;
+
     for (p = proc; p < &proc[NPROC]; p++) {
       acquire(&p->lock);
-      if (p->state == RUNNABLE) {
-        stats_on_sched(p);
-        // Switch to chosen process.  It is the process's job
-        // to release its lock and then reacquire it
-        // before jumping back to us.
-        p->state = RUNNING;
-        c->proc = p;
-        swtch(&c->context, &p->context);
-
-        // Don't re-enable interrupts on release.
-        mycpu()->intena = 0;
-
-        // Process is done running for now.
-        // It should have changed its p->state before coming back.
-        c->proc = 0;
-        found = 1;
+      if (p->state == RUNNABLE && p->stats.vruntime < min_vruntime_found) {
+        min_vruntime_found = p->stats.vruntime;
+        chosen = p;
       }
       release(&p->lock);
     }
-    if (found == 0) {
+
+    if (chosen != 0) {
+      acquire(&chosen->lock);
+      stats_on_sched(chosen);
+      chosen->state = RUNNING;
+      c->proc = chosen;
+      swtch(&c->context, &chosen->context);
+
+      update_vruntime(chosen);
+      // Don't re-enable interrupts on release.
+      mycpu()->intena = 0;
+
+      // Process is done running for now.
+      // It should have changed its p->state before coming back.
+      c->proc = 0;
+      release(&chosen->lock);
+    } else {
       // nothing to run; stop running on this core until an interrupt.
       asm volatile("wfi");
+    }
+
+    if (min_vruntime_found != ~0ULL && min_vruntime_found > min_vruntime) {
+      min_vruntime = min_vruntime_found;
     }
   }
 }
@@ -631,6 +655,9 @@ wakeup(void *chan)
       // If this waiting process has gotten so far as to actually
       // go to sleep, also set it back to RUNNING.
       if (p->state == SLEEPING) {
+        if (p->stats.vruntime < min_vruntime) 
+          p->stats.vruntime = min_vruntime;
+        
         p->state = RUNNABLE;
       }
     }
