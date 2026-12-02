@@ -21,6 +21,10 @@ struct spinlock pid_lock;
 
 uint64 min_vruntime = 0;
 
+//Fixed seed for reproducible runs for lottery PRNG state
+static uint64 rand_state = 2463534242;
+static struct spinlock rand_lock;
+
 extern void forkret(void);
 static void freeproc(struct proc *p);
 
@@ -57,6 +61,7 @@ procinit(void)
 
   initlock(&pid_lock, "nextpid");
   initlock(&wait_lock, "wait_lock");
+  initlock(&rand_lock, "lottery_rand");
   for (p = proc; p < &proc[NPROC]; p++) {
     initlock(&p->lock, "proc");
     p->state = UNUSED;
@@ -133,6 +138,7 @@ found:
   memset(&p->stats, 0, sizeof(p->stats));
   p->stats.pid = p->pid;
   p->stats.weight = DEFAUT_WEIGHT;
+  p->stats.tickets = DEFAULT_TICKETS;
   p->stats.first_run = -1;
   p->stats.exec_start = -1;
   p->stats.vruntime = min_vruntime;
@@ -303,7 +309,7 @@ kfork(void)
 
   pid = np->pid;
   np->stats.weight = p->stats.weight;
-
+  np->stats.tickets = p->stats.tickets;
   release(&np->lock);
 
   acquire(&wait_lock);
@@ -476,6 +482,49 @@ void procstats_tick(void) {
   }
 }
 
+static uint32
+lottery_rand(void) 
+{
+  uint32 x;
+  acquire(&rand_lock);
+  x = rand_state;
+  x ^= x << 13;
+  x ^= x >> 17;
+  x ^= x << 5;
+  rand_state = x;
+  release(&rand_lock);
+  return x;
+}
+
+//Lottery amongst RUNNABLE processes. Returns the winner, or 0 if none of them are runnable. 
+//Pass 1 sums the tickets, pass 2 iterates the table until the sum passes the winning number.
+static struct proc*
+lottery_pick(void)
+{
+  struct proc *p;
+  uint64 total_tickets = 0, count = 0;
+  for(p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    total_tickets += p->stats.tickets;
+    release(&p->lock);
+  }
+  if(total_tickets == 0) return 0;
+  
+  uint64 winner = lottery_rand() % total_tickets;
+  for(p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if(p->state == RUNNABLE) {
+      count += p->stats.tickets;
+      if(count > winner) {
+        release(&p->lock);
+        return p;
+      }
+    }
+    release(&p->lock);
+  }
+  return 0;
+}
+
 // Per-CPU process scheduler.
 // Each CPU calls scheduler() after setting itself up.
 // Scheduler never returns.  It loops, doing:
@@ -486,53 +535,32 @@ void procstats_tick(void) {
 void
 scheduler(void)
 {
-  struct proc *p;
   struct cpu *c = mycpu();
 
   c->proc = 0;
   for (;;) {
-    // The most recent process to run may have had interrupts
-    // turned off; enable them to avoid a deadlock if all
-    // processes are waiting. Then turn them back off
-    // to avoid a possible race between an interrupt
-    // and wfi.
     intr_on();
     intr_off();
 
-    struct proc *chosen = 0;
-    uint64 min_vruntime_found = ~0ULL;
-
-    for (p = proc; p < &proc[NPROC]; p++) {
-      acquire(&p->lock);
-      if (p->state == RUNNABLE && p->stats.vruntime < min_vruntime_found) {
-        min_vruntime_found = p->stats.vruntime;
-        chosen = p;
-      }
-      release(&p->lock);
-    }
+    struct proc *chosen = lottery_pick();
 
     if (chosen != 0) {
       acquire(&chosen->lock);
+      if (chosen->state != RUNNABLE) { // lost a race with another CPU
+        release(&chosen->lock);
+        continue;
+      }
       stats_on_sched(chosen);
       chosen->state = RUNNING;
       c->proc = chosen;
       swtch(&c->context, &chosen->context);
 
       update_vruntime(chosen);
-      // Don't re-enable interrupts on release.
       mycpu()->intena = 0;
-
-      // Process is done running for now.
-      // It should have changed its p->state before coming back.
       c->proc = 0;
       release(&chosen->lock);
     } else {
-      // nothing to run; stop running on this core until an interrupt.
       asm volatile("wfi");
-    }
-
-    if (min_vruntime_found != ~0ULL && min_vruntime_found > min_vruntime) {
-      min_vruntime = min_vruntime_found;
     }
   }
 }
