@@ -51,20 +51,22 @@ void
 print_stats(struct pstat *s)
 {
   printf("\n");
-  printf("  PID:            %d\n", s->pid);
-  printf("  arrival_time:   %d\n", s->arrival);
-  printf("  first_run:      %d\n", s->first_run);
-  printf("  etime:          %d\n", s->etime);
+  printf("  PID:            %ld\n", s->pid);
+  printf("  arrival_time:   %ld\n", s->arrival);
+  printf("  first_run:      %ld\n", s->first_run);
+  printf("  etime:          %ld\n", s->etime);
 
-  printf("  run_ticks:      %d\n", s->run_ticks);
-  printf("  runnable_ticks: %d\n", s->runnable_ticks);
-  printf("  sleep_ticks:    %d\n", s->sleep_ticks);
+  printf("  run_ticks:      %ld\n", s->run_ticks);
+  printf("  runnable_ticks: %ld\n", s->runnable_ticks);
+  printf("  sleep_ticks:    %ld\n", s->sleep_ticks);
 
-  printf("  sched_count:    %d\n", s->sched_count);
+  printf("  sched_count:    %ld\n", s->sched_count);
 
-  printf("  max_wait:       %d\n", s->max_wait);
-  printf("  cur_wait:       %d\n", s->cur_wait);
-  printf("  weight:         %d\n", s->weight);
+  printf("  max_wait:       %ld\n", s->max_wait);
+  printf("  cur_wait:       %ld\n", s->cur_wait);
+  printf("  weight:         %ld\n", s->weight);
+  printf("  exec_start:     %ld\n", s->exec_start);
+  printf("  vruntime:       %ld\n", s->vruntime);
 }
 
 void
