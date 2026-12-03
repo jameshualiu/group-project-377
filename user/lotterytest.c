@@ -4,12 +4,13 @@
 
 #define MAXCHILD 8
 #define DEFAULT_WINDOW 300
-#define START_DELAY 5
 #define TOLERANCE 1000 // 10 percentage points, in hundredths of a percent
 
 static int window = DEFAULT_WINDOW;
 static struct pstat last[MAXCHILD];
+static int last_work; // work count of the first child of the last test
 
+// xv6 printf has no %f: print v/100 with two decimals.
 static void
 fixed2(int v)
 {
@@ -21,20 +22,25 @@ fixed2(int v)
 }
 
 static void
-child(int tickets, int start, int end)
+child(int idx, int tickets, int gofd, int wfd)
 {
   if (settickets(tickets) != 0) {
     printf("settickets(%d) failed\n", tickets);
     exit(1);
   }
-  int now = uptime();
-  if (start > now)
-    pause(start - now);
+  int end;
+  if (read(gofd, &end, sizeof(end)) != sizeof(end)) // wait for the go signal
+    exit(1);
 
   volatile uint64 x = 0;
-  while (uptime() < end)
+  int work = 0; // completed blocks of 100000 additions
+  while (uptime() < end) {
     for (int i = 0; i < 100000; i++)
       x += i;
+    work++;
+  }
+  int rec[2] = { idx, work };
+  write(wfd, rec, sizeof(rec)); // one small write is atomic on a pipe
   exit(0);
 }
 
@@ -43,11 +49,17 @@ static int
 run_test(char *name, int n, int *tickets)
 {
   int pids[MAXCHILD];
+  int work[MAXCHILD];
   struct pstat st[MAXCHILD];
-  int start = uptime() + START_DELAY;
-  int end = start + window;
+  int fds[2];
+  int go[2];
 
   printf("\n=== %s (%d children, %d ticks) ===\n", name, n, window);
+
+  if (pipe(fds) < 0 || pipe(go) < 0) {
+    printf("pipe failed\n");
+    exit(1);
+  }
 
   for (int i = 0; i < n; i++) {
     int pid = fork();
@@ -55,10 +67,33 @@ run_test(char *name, int n, int *tickets)
       printf("fork failed\n");
       exit(1);
     }
-    if (pid == 0)
-      child(tickets[i], start, end);
+    if (pid == 0) {
+      close(fds[0]);
+      close(go[1]);
+      child(i, tickets[i], go[0], fds[1]);
+    }
     pids[i] = pid;
   }
+  close(fds[1]);
+  close(go[0]);
+
+  // Everyone exists and is waiting: open the window for all at once.
+  int end = uptime() + window;
+  for (int i = 0; i < n; i++)
+    write(go[1], &end, sizeof(end));
+  close(go[1]);
+
+  // Each child sends {index, work} before exiting. Records can arrive in
+  // any order, so the child's index travels with its count.
+  for (int i = 0; i < n; i++) {
+    int rec[2];
+    if (read(fds[0], rec, sizeof(rec)) != sizeof(rec)) {
+      printf("read failed\n");
+      exit(1);
+    }
+    work[rec[0]] = rec[1];
+  }
+  close(fds[0]);
 
   for (int done = 0; done < n; done++) {
     struct pstat s;
@@ -73,30 +108,30 @@ run_test(char *name, int n, int *tickets)
         st[i] = s;
   }
 
-  int total_tickets = 0, total_run = 0;
+  int total_tickets = 0, total_work = 0;
   for (int i = 0; i < n; i++) {
     total_tickets += tickets[i];
-    total_run += (int)st[i].run_ticks;
+    total_work += work[i];
   }
 
-  printf("pid tickets run_ticks ticket%% cpu%% diff max_wait\n");
+  printf("pid tickets work ticket%% cpu%% diff run_ticks max_wait\n");
   int worst = 0;
   for (int i = 0; i < n; i++) {
     int tshare = tickets[i] * 10000 / total_tickets;
-    int cshare = total_run ? (int)st[i].run_ticks * 10000 / total_run : 0;
+    int cshare = total_work ? work[i] * 10000 / total_work : 0;
     int diff = cshare - tshare;
     if ((diff < 0 ? -diff : diff) > worst)
       worst = diff < 0 ? -diff : diff;
-    printf("%d %d %d ", (int)st[i].pid, (int)st[i].tickets,
-           (int)st[i].run_ticks);
+    printf("%d %d %d ", (int)st[i].pid, (int)st[i].tickets, work[i]);
     fixed2(tshare);
     printf(" ");
     fixed2(cshare);
     printf(" ");
     fixed2(diff);
-    printf(" %d\n", (int)st[i].max_wait);
+    printf(" %d %d\n", (int)st[i].run_ticks, (int)st[i].max_wait);
     last[i] = st[i];
   }
+  last_work = work[0];
   return worst;
 }
 
@@ -118,15 +153,15 @@ test_skewed(void)
          worst <= TOLERANCE ? "PASS" : "FAIL");
 }
 
-// A 1-ticket child against three 10-ticket children must run.
+// A 1-ticket child against three 10-ticket children must still run.
 static void
 test_starve(void)
 {
   int t[] = { 1, 10, 10, 10 };
   run_test("Starvation check 1:10:10:10", 4, t);
-  printf("%s: 1-ticket child ran %d ticks, longest wait %d\n",
-         last[0].run_ticks > 0 ? "PASS" : "FAIL",
-         (int)last[0].run_ticks, (int)last[0].max_wait);
+  printf("%s: 1-ticket child completed %d work blocks, longest wait %d\n",
+         last_work > 0 ? "PASS" : "FAIL", last_work,
+         (int)last[0].max_wait);
 }
 
 int
@@ -144,14 +179,12 @@ main(int argc, char *argv[])
     exit(1);
   }
 
-  settickets(1000); // parent sleeps during measurement, just forks fast
+  settickets(1000); // parent sleeps during measurement; just forks fast
   if (!strcmp(which, "equal") || !strcmp(which, "all"))
     test_equal();
   if (!strcmp(which, "skewed") || !strcmp(which, "all"))
     test_skewed();
   if (!strcmp(which, "starve") || !strcmp(which, "all"))
     test_starve();
-
-  printf("\nLottery tests completed.\n");
   exit(0);
 }
