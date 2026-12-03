@@ -28,6 +28,7 @@ int pause(int);
 int uptime(void);
 int sync(void);
 int setweight(int);
+int settickets(int);
 
 // ulib.c
 int stat(const char *, struct stat *);
