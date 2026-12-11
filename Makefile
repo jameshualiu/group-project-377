@@ -146,6 +146,7 @@ UPROGS=\
 	$U/_usertests\
 	$U/_teststat\
 	$U/_cfstest\
+	$U/_lotterytest\
 	$U/_grind\
 	$U/_wc\
 	$U/_zombie\
