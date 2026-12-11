@@ -505,7 +505,8 @@ lottery_pick(void)
   uint64 total_tickets = 0, count = 0;
   for(p = proc; p < &proc[NPROC]; p++) {
     acquire(&p->lock);
-    total_tickets += p->stats.tickets;
+    if(p->state == RUNNABLE)
+      total_tickets += p->stats.tickets;
     release(&p->lock);
   }
   if(total_tickets == 0) return 0;
