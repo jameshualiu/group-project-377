@@ -65,6 +65,18 @@ DETFLAGS = -ffile-prefix-map=$(CURDIR)=.
 
 CFLAGS = -Wall -Werror -Wno-unknown-attributes -O -fno-omit-frame-pointer -ggdb -gdwarf-2
 CFLAGS += $(DETFLAGS)
+#make qemu SCHED=rr|cfs|lottery
+SCHED ?= rr
+ifeq ($(SCHED),rr)
+CFLAGS += -DSCHED_RR
+else ifeq ($(SCHED),cfs)
+CFLAGS += -DSCHED_CFS
+else ifeq ($(SCHED),lottery)
+CFLAGS += -DSCHED_LOTTERY
+else
+$(error SCHED must be rr, cfs or lottery (got "$(SCHED)"))
+endif
+CFLAGS += -DSCHED_NAME='"$(SCHED)"'
 CFLAGS += -march=rv64gc
 CFLAGS += -std=gnu99
 CFLAGS += -MD
@@ -90,6 +102,10 @@ CFLAGS += -fno-pie -nopie
 endif
 
 LDFLAGS = -z max-page-size=4096
+.sched-$(SCHED):
+	rm -f .sched-*
+	touch $@
+$(OBJS): .sched-$(SCHED)
 
 $K/kernel: $(OBJS) $K/kernel.ld
 	$(LD) $(LDFLAGS) -T $K/kernel.ld -o $K/kernel $(OBJS) 
@@ -147,6 +163,7 @@ UPROGS=\
 	$U/_teststat\
 	$U/_cfstest\
 	$U/_lotterytest\
+	$U/_schedbench\
 	$U/_grind\
 	$U/_wc\
 	$U/_zombie\
@@ -162,7 +179,7 @@ fs.img: mkfs/mkfs README $(UPROGS)
 
 clean: 
 	rm -f *.tex *.dvi *.idx *.aux *.log *.ind *.ilg \
-	*/*.o */*.d */*.asm */*.sym \
+	*/*.o */*.d */*.asm */*.sym .sched-* \
 	$K/kernel fs.img \
 	mkfs/mkfs .gdbinit \
         $U/usys.S \

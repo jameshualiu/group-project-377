@@ -5,6 +5,9 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#if !defined(SCHED_RR) && !defined(SCHED_CFS) && !defined(SCHED_LOTTERY)
+#error "pick a scheduler: make SCHED=rr|cfs|lottery"
+#endif
 
 #define DEFAUT_WEIGHT 1024
 #define NICE_0_WEIGHT 1024
@@ -22,7 +25,7 @@ struct spinlock pid_lock;
 uint64 min_vruntime = 0;
 
 //Fixed seed for reproducible runs for lottery PRNG state
-static uint64 rand_state = 2463534242;
+static uint64 rand_state __attribute__((unused)) = 2463534242;
 static struct spinlock rand_lock;
 
 extern void forkret(void);
@@ -482,6 +485,8 @@ void procstats_tick(void) {
   }
 }
 
+#ifdef SCHED_LOTTERY
+
 static uint32
 lottery_rand(void) 
 {
@@ -526,6 +531,8 @@ lottery_pick(void)
   return 0;
 }
 
+#endif // SCHED_LOTTERY
+
 // Per-CPU process scheduler.
 // Each CPU calls scheduler() after setting itself up.
 // Scheduler never returns.  It loops, doing:
@@ -543,7 +550,40 @@ scheduler(void)
     intr_on();
     intr_off();
 
-    struct proc *chosen = lottery_pick();
+    #if defined(SCHED_RR)
+      struct proc *p;
+      int found = 0;
+      for(p = proc; p < &proc[NPROC]; ++p) {
+        acquire(&p->lock);
+        if(p->state == RUNNABLE) {
+          stats_on_sched(p);
+          p->state = RUNNING;
+          c->proc = p;
+          swtch(&c->context, &p->context);
+          mycpu()->intena = 0;
+          c->proc = 0;
+          found = 1;
+        }
+        release(&p->lock);
+      }
+      if(found == 0)
+        asm volatile("wfi");
+    #else
+    #if defined(SCHED_CFS)
+      struct proc *p;
+      struct proc *chosen = 0;
+      uint64 min_vruntime_found = ~0ULL;
+      for(p = proc; p < &proc[NPROC]; ++p) {
+        acquire(&p->lock);
+        if (p->state == RUNNABLE && p->stats.vruntime < min_vruntime_found) {
+          min_vruntime_found = p->stats.vruntime;
+          chosen = p;
+        }
+        release(&p->lock);
+      }
+    #elif defined(SCHED_LOTTERY)
+      struct proc *chosen = lottery_pick();
+    #endif
 
     if (chosen != 0) {
       acquire(&chosen->lock);
@@ -563,6 +603,12 @@ scheduler(void)
     } else {
       asm volatile("wfi");
     }
+
+    #if defined(SCHED_CFS)
+    if(min_vruntime_found != ~0ULL && min_vruntime_found > min_vruntime)
+      min_vruntime = min_vruntime_found;
+    #endif
+    #endif
   }
 }
 
