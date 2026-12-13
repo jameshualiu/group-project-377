@@ -45,3 +45,4 @@ entry("uptime");
 entry("sync");
 entry("waitstat");
 entry("setweight");
+entry("settickets");

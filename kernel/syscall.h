@@ -23,3 +23,4 @@
 #define SYS_sync   22
 #define SYS_waitstat 23
 #define SYS_setweight 24
+#define SYS_settickets 25
