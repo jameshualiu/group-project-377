@@ -177,7 +177,7 @@ mixed(void)
   int amount[MAXC] = { 40*bpt, 40*bpt, 4*bpt, 4*bpt, 4*bpt, 4*bpt }; // 2 long, 4 short
   struct res R;
   run(n, share, kind, amount, 0, &R);
-  printf("== mixed: 2 long (%d ticks solo) + 4 short (%d ticks solo), solo_blocks_per_tick=%d ==\n", 40*bpt, 4*bpt, solo);
+  printf("== mixed: 2 long (%d blocks) + 4 short (%d blocks), solo_blocks_per_tick=%d ==\n", 40*bpt, 4*bpt, solo);
   printf("idx type turnaround response dispatches\n");
   int tl = 0, ts = 0, rl = 0, rs = 0, mk = 0, sw = 0;
   for(int i = 0; i < n; ++i) {
