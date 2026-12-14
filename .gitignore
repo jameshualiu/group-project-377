@@ -12,3 +12,5 @@ _*
 TAGS
 .sched-*
 bench-results/
+.venv/
+figures/
